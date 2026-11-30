@@ -28,11 +28,6 @@ fn fmt_usd(value: f64) -> String {
     grouped
 }
 
-/// Format a number with thousands commas (no decimal places).
-fn fmt_whole(value: f64) -> String {
-    group_thousands(value.round() as u64)
-}
-
 /// Compute the current USD value of the block subsidy.
 ///
 /// `subsidy_value = live_price * (subsidy_sat / 100_000_000.0)`
@@ -52,21 +47,6 @@ pub fn subsidy_value(live_price: Option<f64>, subsidy_sat: i64) -> String {
     } else {
         format!("${value:.8}")
     }
-}
-
-/// Compute how many satoshis one USD buys.
-///
-/// `sats_per_usd = 100_000_000 / live_price`
-///
-/// Returns a formatted whole-number string like `"1,505"` or `"—"` if price is unavailable.
-pub fn sats_per_usd(live_price: Option<f64>) -> String {
-    let price = match live_price {
-        Some(p) if p > 0.0 => p,
-        _ => return "\u{2014}".to_string(),
-    };
-
-    let sats = 100_000_000.0 / price;
-    fmt_whole(sats)
 }
 
 /// Return the DB all-time high, cached after the first query so we only

@@ -36,6 +36,38 @@ pub fn load_mining_difficulty() -> f64 {
     query_tip_column("difficulty").unwrap_or(0.0)
 }
 
+/// Difficulty-epoch values shown in the blockchain sidebar.
+pub struct DifficultyStats {
+    /// Adjusted average block time for the current epoch, in milliseconds.
+    pub adjusted_block_avg_ms: Option<f64>,
+    /// Expected difficulty change at the next retarget, in percent.
+    pub difficulty_change_pct: Option<f64>,
+}
+
+/// Query the stored difficulty-epoch values from the blocks database.
+///
+/// Both fields are `None` until the first fetch succeeds.
+pub fn load_difficulty_stats() -> DifficultyStats {
+    let defaults = DifficultyStats {
+        adjusted_block_avg_ms: None,
+        difficulty_change_pct: None,
+    };
+    let Ok(conn) = Connection::open(blocks_db_path()) else {
+        return defaults;
+    };
+    conn.query_row(
+        "SELECT adjusted_time_avg, difficulty_change FROM difficulty_adjustment WHERE id = 1",
+        [],
+        |row| {
+            Ok(DifficultyStats {
+                adjusted_block_avg_ms: Some(row.get(0)?),
+                difficulty_change_pct: Some(row.get(1)?),
+            })
+        },
+    )
+    .unwrap_or(defaults)
+}
+
 /// Satoshis per Bitcoin. The balance is stored as integer satoshis so the
 /// value round-trips losslessly, avoiding binary float artifacts.
 const SATS_PER_BTC: f64 = 100_000_000.0;

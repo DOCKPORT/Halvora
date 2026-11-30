@@ -86,6 +86,12 @@ struct Halvora {
     current_tip_height: u32,
     current_subsidy_sat: i64,
     mining_difficulty: f64,
+    /// Adjusted average block time for the current difficulty epoch, in
+    /// milliseconds. `None` until the first fetch succeeds.
+    adjusted_block_avg_ms: Option<f64>,
+    /// Expected difficulty change at the next retarget, in percent. `None`
+    /// until the first fetch succeeds.
+    difficulty_change_pct: Option<f64>,
     next_halving_eta: String,
     blocks_to_next_halving: String,
     coins_issued: String,
@@ -95,7 +101,6 @@ struct Halvora {
     /// Active websocket price flash (green up / red down), `None` when idle.
     ws_flash: Option<crate::modules::ui::ws_flash::WsFlash>,
     subsidy_value: String,
-    sats_per_usd: String,
     all_time_high: String,
     /// Highest live price seen this session, so a new all-time high stays
     /// visible even after the price pulls back below the DB record.
@@ -300,6 +305,8 @@ impl Halvora {
             current_tip_height: 0,
             current_subsidy_sat: 0,
             mining_difficulty: 0.0,
+            adjusted_block_avg_ms: None,
+            difficulty_change_pct: None,
             next_halving_eta: String::new(),
             blocks_to_next_halving: String::new(),
             coins_issued: String::new(),
@@ -308,7 +315,6 @@ impl Halvora {
             live_price: None,
             ws_flash: None,
             subsidy_value: String::new(),
-            sats_per_usd: String::new(),
             all_time_high: String::new(),
             session_high: 0.0,
             position,
@@ -344,6 +350,7 @@ impl Halvora {
         let (startup_done_tx, startup_done_rx) = oneshot::channel();
         std::thread::spawn(move || {
             crate::modules::api::mempool::rest::halve_blocks::fetch_and_store();
+            crate::modules::api::mempool::rest::difficulty_adjustment::fetch_and_store();
             crate::modules::api::bit_stamp::candle_sync::fetch_and_store();
             let _ = startup_done_tx.send(());
         });
@@ -368,6 +375,7 @@ impl Halvora {
         let current_tip_height = db_accessor::load_tip_height();
         let current_subsidy_sat = db_accessor::load_current_subsidy();
         let mining_difficulty = db_accessor::load_mining_difficulty();
+        let difficulty_stats = db_accessor::load_difficulty_stats();
         let next_halving_eta =
             crate::modules::compute::halving_eta::next_halving_eta(current_tip_height);
         let blocks_to_next_halving =
@@ -399,11 +407,12 @@ impl Halvora {
         let metrics = crate::modules::compute::metrics::compute(&candles, seeded_price);
         let subsidy_value =
             crate::modules::compute::price_stats::subsidy_value(seeded_price, current_subsidy_sat);
-        let sats_per_usd = crate::modules::compute::price_stats::sats_per_usd(seeded_price);
 
         state.current_tip_height = current_tip_height;
         state.current_subsidy_sat = current_subsidy_sat;
         state.mining_difficulty = mining_difficulty;
+        state.adjusted_block_avg_ms = difficulty_stats.adjusted_block_avg_ms;
+        state.difficulty_change_pct = difficulty_stats.difficulty_change_pct;
         state.next_halving_eta = next_halving_eta;
         state.blocks_to_next_halving = blocks_to_next_halving;
         state.coins_issued = coins_issued;
@@ -411,7 +420,6 @@ impl Halvora {
         state.remaining_issuance = remaining_issuance;
         state.live_price = seeded_price;
         state.subsidy_value = subsidy_value;
-        state.sats_per_usd = sats_per_usd;
         state.all_time_high = all_time_high;
         state.session_high = session_high;
         state.metrics = metrics;
@@ -658,9 +666,13 @@ fn update(state: &mut Halvora, message: Message) -> Task<Message> {
         }
         Message::Tick => {
             crate::modules::api::mempool::rest::halve_blocks::fetch_and_store();
+            crate::modules::api::mempool::rest::difficulty_adjustment::fetch_and_store();
             state.current_tip_height = db_accessor::load_tip_height();
             state.current_subsidy_sat = db_accessor::load_current_subsidy();
             state.mining_difficulty = db_accessor::load_mining_difficulty();
+            let difficulty_stats = db_accessor::load_difficulty_stats();
+            state.adjusted_block_avg_ms = difficulty_stats.adjusted_block_avg_ms;
+            state.difficulty_change_pct = difficulty_stats.difficulty_change_pct;
             // Keep the metric bar subsidy current for the active page.
             if let Some(n) = state.selected_halving {
                 state.subsidy_label =
@@ -742,7 +754,6 @@ fn update(state: &mut Halvora, message: Message) -> Task<Message> {
                 Some(price),
                 state.current_subsidy_sat,
             );
-            state.sats_per_usd = crate::modules::compute::price_stats::sats_per_usd(Some(price));
             // Raise the session high if the live price sets a new record; it
             // never falls back, so the all-time high stays shown even if the
             // price pulls back below the DB record.
@@ -981,6 +992,8 @@ fn view(state: &Halvora) -> Element<'_, Message> {
             current_tip_height: state.current_tip_height,
             current_subsidy_sat: state.current_subsidy_sat,
             mining_difficulty: state.mining_difficulty,
+            adjusted_block_avg_ms: state.adjusted_block_avg_ms,
+            difficulty_change_pct: state.difficulty_change_pct,
             next_halving_eta: &state.next_halving_eta,
             blocks_to_next_halving: &state.blocks_to_next_halving,
             coins_issued: &state.coins_issued,
@@ -990,7 +1003,6 @@ fn view(state: &Halvora) -> Element<'_, Message> {
             position: state.position,
             spot_flash,
             subsidy_value: &state.subsidy_value,
-            sats_per_usd: &state.sats_per_usd,
             all_time_high: &state.all_time_high,
         }),
     ]

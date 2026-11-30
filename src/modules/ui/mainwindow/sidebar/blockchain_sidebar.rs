@@ -33,6 +33,27 @@ fn fmt_difficulty(v: f64) -> String {
     }
 }
 
+/// Format the adjusted average block time for the current difficulty epoch.
+/// The API reports milliseconds, so divide by 60 000 for minutes. Returns an
+/// em-dash when no value is available.
+fn fmt_block_avg(ms: Option<f64>) -> String {
+    match ms {
+        Some(v) if v > 0.0 => format!("{:.2} min", v / 60_000.0),
+        _ => "\u{2014}".to_string(),
+    }
+}
+
+/// Format the expected difficulty change at the next retarget with the ↑/↓
+/// and color convention of the metric bar. Returns the text and its color.
+fn fmt_difficulty_change(pct: Option<f64>) -> (String, Color) {
+    match pct {
+        Some(change) if change > 0.0 => (format!("\u{2191} {change:.2}%"), POSITION_UP),
+        Some(change) if change < 0.0 => (format!("\u{2193} {:.2}%", -change), POSITION_DOWN),
+        Some(_) => ("0.00%".to_string(), POSITION_FLAT),
+        None => ("\u{2014}".to_string(), POSITION_FLAT),
+    }
+}
+
 fn value_text<'a>(
     content: String,
     color: Color,
@@ -144,6 +165,11 @@ pub struct BlockchainStats<'a> {
     pub current_tip_height: u32,
     pub current_subsidy_sat: i64,
     pub mining_difficulty: f64,
+    /// Adjusted average block time for the current difficulty epoch, in
+    /// milliseconds.
+    pub adjusted_block_avg_ms: Option<f64>,
+    /// Expected difficulty change at the next retarget, in percent.
+    pub difficulty_change_pct: Option<f64>,
     pub next_halving_eta: &'a str,
     pub blocks_to_next_halving: &'a str,
     pub coins_issued: &'a str,
@@ -153,7 +179,6 @@ pub struct BlockchainStats<'a> {
     pub position: Option<(f64, f64)>,
     pub spot_flash: Option<&'a WsFlash>,
     pub subsidy_value: &'a str,
-    pub sats_per_usd: &'a str,
     pub all_time_high: &'a str,
 }
 
@@ -164,6 +189,8 @@ pub fn view<'a>(
         current_tip_height,
         current_subsidy_sat,
         mining_difficulty,
+        adjusted_block_avg_ms,
+        difficulty_change_pct,
         next_halving_eta,
         blocks_to_next_halving,
         coins_issued,
@@ -173,7 +200,6 @@ pub fn view<'a>(
         position,
         spot_flash,
         subsidy_value,
-        sats_per_usd,
         all_time_high,
     } = stats;
     fn fmt_commas(n: u64) -> String {
@@ -193,6 +219,10 @@ pub fn view<'a>(
     // are trimmed, e.g. "3.125 BTC" instead of "3.12500000".
     let subsidy_str =
         crate::modules::compute::halving_period::subsidy_btc_from_sat(current_subsidy_sat);
+
+    // Expected difficulty change, colored by sign like the position P/L.
+    let (difficulty_change_text, difficulty_change_color) =
+        fmt_difficulty_change(difficulty_change_pct);
 
     // Spot Price value: "$" + unchanged prefix stay normal, and the changed
     // digits (the leftmost diff and everything to its right) flash green/red
@@ -241,6 +271,17 @@ pub fn view<'a>(
             ),
         ),
         info_card(
+            "Epoch Block Avg",
+            value_text(
+                fmt_block_avg(adjusted_block_avg_ms),
+                theme::HALVING_BUTTON_TEXT,
+            ),
+        ),
+        info_card(
+            "Next Diff. Change ~",
+            value_text(difficulty_change_text, difficulty_change_color),
+        ),
+        info_card(
             "Subsidy Value",
             value_text(subsidy_value.to_string(), theme::HALVING_BUTTON_TEXT),
         ),
@@ -266,10 +307,6 @@ pub fn view<'a>(
         info_card(
             "Remaining Issuance",
             value_text(remaining_issuance.to_string(), theme::HALVING_BUTTON_TEXT),
-        ),
-        info_card(
-            "Sats per USD",
-            value_text(sats_per_usd.to_string(), theme::HALVING_BUTTON_TEXT),
         ),
         info_card(
             "All-Time High",
